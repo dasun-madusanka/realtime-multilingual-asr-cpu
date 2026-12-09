@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Realtime ASR Demo</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main>
+    <h1>Realtime Speech-to-Text</h1>
+    <p class="sub">Qwen3-ASR on CPU · English / 中文 / Bahasa Indonesia</p>
+
+    <section class="controls">
+      <label>
+        WAV file (16 kHz, mono, 16-bit)
+        <input type="file" id="file" accept=".wav,audio/wav">
+      </label>
+
+      <label>
+        Language
+        <select id="language">
+          <option value="auto">Auto detect</option>
+          <option value="en">English</option>
+          <option value="zh">Mandarin Chinese</option>
+          <option value="id">Bahasa Indonesia</option>
+        </select>
+      </label>
+
+      <div class="buttons">
+        <button id="start" disabled>Start</button>
+        <button id="stop" disabled>Stop</button>
+      </div>
+    </section>
+
+    <p id="status" class="status">Select a WAV file to begin.</p>
+
+    <section>
+      <h2>Transcript</h2>
+      <div id="transcript" class="transcript"></div>
+    </section>
+
+    <section>
+      <h2>Latency</h2>
+      <table class="metrics">
+        <tr><td>Audio sent</td><td id="m-sent">-</td></tr>
+        <tr><td>First text after</td><td id="m-first">-</td></tr>
+        <tr><td>Final processing time</td><td id="m-final">-</td></tr>
+        <tr><td>Total call time</td><td id="m-total">-</td></tr>
+      </table>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/wav.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
