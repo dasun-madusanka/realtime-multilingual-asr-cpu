@@ -4,6 +4,23 @@ A small web app that streams a WAV file to a backend in real time, like one live
 
 > Status: complete prototype. Qwen3-ASR runs on CPU with live partial results, in Python or in a C runtime (faster and more accurate), with Whisper as a measured alternative. All results are in [docs/report.md](docs/report.md).
 
+**Demo video:** _link will be added here_
+
+## Key results (measured on a Ryzen 5 5500U laptop, 6 cores, 8 GB RAM)
+
+| | Qwen3-ASR, Python int8 | Qwen3-ASR, C runtime | Whisper small (alternative) |
+|---|---|---|---|
+| Speed (RTF, lower is faster) | 1.24 | **0.68** | 0.44 |
+| WER English + Indonesian, live streaming | 19.3% | **9.1%** | 15.9% |
+| CER Mandarin | 0% | 0% | 0% |
+| Final text after the audio ends, 1 call | 19.9 s | 11.0 s | 9.9 s |
+| CPU per second of call audio, streaming | 10–13 CPU-s | **3.4–4.7 CPU-s** | 4.9–6.4 CPU-s |
+| RAM | ~1.3 GB | ~2.5 GB | ~0.4 GB |
+
+- This laptop handles about one call in real time. With more calls, latency grows while CPU stays flat: one shared model decodes one segment at a time, and that lock is the bottleneck.
+- Estimated for 1,000 concurrent call legs: about 135 servers (32 vCPU) on today's measured numbers, or about 25 with the optimisations in [report section 8](docs/report.md#8-sizing-estimate-estimated-not-measured).
+- Architecture and the scaling idea: [docs/architecture.md](docs/architecture.md).
+
 ## How it works
 
 ```
