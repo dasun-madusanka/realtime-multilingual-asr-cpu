@@ -8,7 +8,7 @@ flowchart LR
     API --> S["CallSession<br/>(one per call)"]
     S --> SEG["Segmenter<br/>cuts at pauses / 8 s"]
     SEG --> W["Decode worker<br/>(1 decode per call at a time)"]
-    W --> ASR["Qwen3-ASR 0.6B<br/>int8, CPU<br/>(shared, one decode at a time)"]
+    W --> ASR["Qwen3-ASR 0.6B on CPU<br/>C runtime worker (bf16) or Python (int8)<br/>(shared, one decode at a time)"]
     ASR --> W
     W -- "partial: stable + unstable" --> API
     API -- "partial / final text<br/>+ latency" --> UI
