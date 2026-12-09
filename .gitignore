@@ -23,6 +23,7 @@ loadtest/results/*
 # Frontend
 node_modules/
 dist/
+.dist/
 
 # Editors / OS
 .vscode/

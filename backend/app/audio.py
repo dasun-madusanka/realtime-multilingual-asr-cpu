@@ -2,6 +2,8 @@ import io
 import wave
 from dataclasses import dataclass
 
+import numpy as np
+
 from app.config import settings
 
 
@@ -40,3 +42,10 @@ def read_wav(data: bytes) -> WavInfo:
         raise InvalidAudioError(f"Expected 16-bit samples, got {info.sample_width * 8}-bit")
 
     return info
+
+
+def pcm16_to_float32(pcm: bytes) -> np.ndarray:
+    """int16 bytes -> float32 in [-1, 1], which is what the model expects."""
+    if len(pcm) % 2:
+        pcm = pcm[:-1]  # drop a dangling half sample
+    return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0

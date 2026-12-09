@@ -2,7 +2,7 @@
 
 A small web app that streams a WAV file to a backend in real time, like one live call leg, and shows the transcript as it comes back. Speech recognition runs on CPU with **Qwen3-ASR**. Supported languages: English, Mandarin Chinese and Bahasa Indonesia.
 
-> Status: work in progress. The streaming pipeline works end to end with a dummy engine. Qwen3-ASR integration is next.
+> Status: work in progress. Qwen3-ASR runs on CPU and the streaming pipeline works end to end. Live partial results are next.
 
 ## How it works
 
@@ -48,14 +48,15 @@ See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/pro
 ├── frontend/                  # static web UI
 ├── loadtest/                  # concurrent stream test
 ├── samples/                   # test audio + reference transcripts
-├── scripts/                   # model download, audio conversion
+├── scripts/                   # model download, audio conversion, offline transcription
 └── docs/                      # architecture, protocol, report
 ```
 
 ## Requirements
 
-- Python 3.10 or newer
-- About 4 GB of free RAM for the 0.6B model
+- Python 3.10 or newer (tested with 3.12)
+- About 2 GB of free RAM for the 0.6B model (int8 mode)
+- About 2 GB of disk for the model weights
 - ffmpeg (optional, only for converting audio files)
 - No GPU needed
 
@@ -66,10 +67,19 @@ From the project root:
 ```powershell
 py -3.12 -m venv .venv
 .venv\Scripts\activate
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
 pip install -r backend/requirements-dev.txt
 ```
 
+Install the CPU build of torch first. Otherwise pip downloads the CUDA build, which is several GB larger and not used here.
+
 On Linux or macOS use `python3 -m venv .venv` and `source .venv/bin/activate`.
+
+If PowerShell says running scripts is disabled when you activate, allow it for your user once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
 
 Create the backend config:
 
@@ -77,20 +87,30 @@ Create the backend config:
 copy backend\.env.example backend\.env
 ```
 
-Download the model (a few GB, saved to `models/`, which is not committed):
+Download the model (1.8 GB, saved to `models/`, which is not committed):
 
 ```powershell
 python scripts/download_model.py
 ```
 
+Check the model works without the server:
+
+```powershell
+python scripts/transcribe_file.py samples/en/en_01.wav samples/zh/zh_01.wav samples/id/id_01.wav --repeat 2
+```
+
+This prints the text, processing time, real-time factor (RTF) and memory for each file. RTF below 1 means faster than real time. Use `--precision float32` or `--precision bfloat16` to compare modes.
+
 ## Run
 
-**1. Backend** (terminal 1):
+**1. Backend** (terminal 1, with `.venv` activated):
 
 ```powershell
 cd backend
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
+
+Use `python -m uvicorn` rather than plain `uvicorn`. It always runs the Python from the active venv, while a bare `uvicorn` can pick up a global install that doesn't have the project's packages (`No module named 'qwen_asr'`).
 
 Check it at http://127.0.0.1:8000/health.
 
@@ -103,7 +123,21 @@ python -m http.server 5500
 
 Open http://localhost:5500, choose a WAV file from `samples/` and press **Start**.
 
-`ASR_ENGINE=dummy` in `.env` runs everything without the model. Set it to `qwen` to use Qwen3-ASR.
+`ASR_ENGINE=dummy` in `.env` runs everything without the model. Set it to `qwen` to use Qwen3-ASR. The model takes about a minute to load, so wait for `ASR engine ready` in the backend log before pressing Start.
+
+## ASR model and runtime
+
+| Setting | Value | Why |
+|---------|-------|-----|
+| Model | `Qwen/Qwen3-ASR-0.6B` | Smaller of the two Qwen3-ASR sizes. The 1.7B model is more accurate but about 3x heavier, too much for an 8 GB laptop |
+| Runtime | `qwen-asr` package (Hugging Face Transformers backend) on PyTorch CPU | The official package. Its vLLM backend supports native streaming but needs a GPU |
+| Precision | `int8` (default) | Linear layers use dynamic int8 quantization, convolutions run in float32, the rest stays bf16. About 5–10x faster than plain bf16 on this laptop and uses ~1.2 GB RAM. See [docs/report.md](docs/report.md) for how this was found |
+| Warm-up | One silent decode at startup | The first decode is several times slower; this keeps that cost away from the first caller |
+| Threads | `CPU_THREADS=6` | One per physical core. Extra hyper-threads add little to matrix maths |
+| Language | `en` → English, `zh` → Chinese, `id` → Indonesian, `auto` → detected by the model | Forcing the language skips detection and avoids mixed-language mistakes |
+| Concurrency | One shared model, one decode at a time (lock) | Loading a model per call would multiply RAM; parallel calls queue instead |
+
+All of these can be changed in `backend/.env`.
 
 ## Audio format
 
