@@ -2,7 +2,7 @@
 
 A small web app that streams a WAV file to a backend in real time, like one live call leg, and shows the transcript as it comes back. Speech recognition runs on CPU with **Qwen3-ASR**. Supported languages: English, Mandarin Chinese and Bahasa Indonesia.
 
-> Status: work in progress. Qwen3-ASR runs on CPU with live partial results. Accuracy measurement and load testing are next.
+> Status: working prototype. Qwen3-ASR runs on CPU with live partial results; accuracy, load and sizing results are in [docs/report.md](docs/report.md). The C++ runtime investigation and alternative model comparison are next.
 
 ## How it works
 
@@ -48,7 +48,7 @@ See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/pro
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/                  # static web UI
-├── loadtest/                  # concurrent stream test
+├── loadtest/                  # concurrent stream test, sizing calculator
 ├── samples/                   # test audio + reference transcripts
 ├── scripts/                   # model download, audio conversion, offline transcription
 └── docs/                      # architecture, protocol, report
@@ -135,7 +135,7 @@ Open http://localhost:5500, choose a WAV file from `samples/` and press **Start*
 | Runtime | `qwen-asr` package (Hugging Face Transformers backend) on PyTorch CPU | The official package. Its vLLM backend supports native streaming but needs a GPU |
 | Precision | `int8` (default) | Linear layers use dynamic int8 quantization, convolutions run in float32, the rest stays bf16. About 5–10x faster than plain bf16 on this laptop and uses ~1.2 GB RAM. See [docs/report.md](docs/report.md) for how this was found |
 | Warm-up | One silent decode at startup | The first decode is several times slower; this keeps that cost away from the first caller |
-| Threads | `CPU_THREADS=6` | One per physical core. Extra hyper-threads add little to matrix maths |
+| Threads | `CPU_THREADS=4` | Measured: 4 threads is as fast as 6 with 35% less CPU. Text generation is step by step, so more threads help little |
 | Language | `en` → English, `zh` → Chinese, `id` → Indonesian, `auto` → detected by the model | Forcing the language skips detection and avoids mixed-language mistakes |
 | Concurrency | One shared model, one decode at a time (lock) | Loading a model per call would multiply RAM; parallel calls queue instead |
 
@@ -170,18 +170,42 @@ Audio is sent in **100 ms chunks** (1,600 samples = 3,200 bytes). Smaller chunks
 
 ```powershell
 cd backend
-pytest
+python -m pytest
 ```
 
-## Load test
+Tests always use the dummy engine, so they run in a few seconds without the model.
 
-With the backend running:
+## Measuring
+
+Stop other copies of the backend first: a second loaded model skews every number.
+
+**Accuracy** (WER for English/Indonesian, CER for Mandarin) against the `.txt` references in `samples/`, both for the whole file and for the live streaming path:
 
 ```powershell
-python loadtest/run_load_test.py samples/en/en_01.wav --streams 4 --language en
+python scripts/evaluate_accuracy.py --out docs/results
 ```
 
-Results are printed and saved as CSV in `loadtest/results/`.
+**Load test**: 1 to 4 calls at once, each streaming a sample in real time, with server CPU and RAM read from `/metrics`. Start the backend, then:
+
+```powershell
+python loadtest/run_load_test.py --levels 1 2 3 4
+```
+
+It prints per-call latency and accuracy plus a summary per level, and saves CSV/Markdown to `loadtest/results/` (use `--out docs/results` to keep a run).
+
+**Thread scaling** of a single decode:
+
+```powershell
+python scripts/benchmark_threads.py samples/id/id_01.wav --threads 1 2 4 6
+```
+
+**Sizing estimate** for 50–1,000 call legs from measured numbers:
+
+```powershell
+python loadtest/sizing.py --cpu-per-audio 3.2 --rss-mb 1300 --threads-per-worker 2
+```
+
+`GET /metrics` on the backend returns the server process's CPU seconds, memory and active calls.
 
 ## Error handling
 

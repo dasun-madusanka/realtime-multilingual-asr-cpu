@@ -39,7 +39,7 @@ class Settings:
     asr_engine: str = env("ASR_ENGINE", "dummy")
     model_id: str = env("MODEL_ID", "Qwen/Qwen3-ASR-0.6B")
     model_dir: str = env_path("MODEL_DIR", "models/Qwen3-ASR-0.6B")
-    cpu_threads: int = env_int("CPU_THREADS", 6)
+    cpu_threads: int = env_int("CPU_THREADS", 4)
     max_new_tokens: int = env_int("MAX_NEW_TOKENS", 256)
     precision: str = env("PRECISION", "int8")  # int8 | float32 | bfloat16
 
