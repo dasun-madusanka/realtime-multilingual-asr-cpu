@@ -43,6 +43,12 @@ class Settings:
     max_new_tokens: int = env_int("MAX_NEW_TOKENS", 256)
     precision: str = env("PRECISION", "int8")  # int8 | float32 | bfloat16
 
+    # Streaming
+    partial_interval_ms: int = env_int("PARTIAL_INTERVAL_MS", 1000)
+    max_segment_ms: int = env_int("MAX_SEGMENT_MS", 8000)
+    min_silence_ms: int = env_int("MIN_SILENCE_MS", 600)
+    silence_rms: float = field(default_factory=lambda: float(os.getenv("SILENCE_RMS", "0.01")))
+
     sample_rate: int = 16000
     sample_width: int = 2  # 16-bit PCM
     channels: int = 1

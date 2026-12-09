@@ -18,6 +18,12 @@ LANGUAGE_NAMES = {
 
 MIN_SAMPLES = 1600  # 100 ms, anything shorter is not worth decoding
 
+# Token budget per decode, from the audio length. Fast speech is ~5-6 tokens/s,
+# plus a few for the "language X" prefix. Without this a short, cut-off snippet
+# can loop on repeated words until the global limit (256) and take ~30 s.
+TOKENS_BASE = 12
+TOKENS_PER_SECOND = 8
+
 
 def quantize_linear_int8(model, max_rows: int = 8192) -> int:
     """Swap every nn.Linear for a dynamic int8 version.
@@ -84,6 +90,7 @@ class QwenASREngine(ASREngine):
 
         torch.set_num_threads(settings.cpu_threads)
 
+        self.max_new_tokens = settings.max_new_tokens
         source = settings.model_dir if Path(settings.model_dir).exists() else settings.model_id
         precision = settings.precision
         log.info("loading %s on CPU (%s, %d threads)", source, precision, settings.cpu_threads)
@@ -121,7 +128,11 @@ class QwenASREngine(ASREngine):
         if audio.size < MIN_SAMPLES:
             return Transcript(text="", language=None)
 
+        seconds = audio.size / 16000
+        budget = min(self.max_new_tokens, TOKENS_BASE + int(TOKENS_PER_SECOND * seconds))
+
         with self._lock:
+            self.model.max_new_tokens = budget
             result = self.model.transcribe(
                 audio=(audio, 16000),
                 language=LANGUAGE_NAMES.get(language),  # None = auto detect

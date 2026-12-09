@@ -26,16 +26,20 @@ def load_pcm(path: str) -> bytes:
 async def run_call(url: str, pcm: bytes, language: str, idx: int) -> dict:
     chunk = 16000 * 2 * CHUNK_MS // 1000
     first_text = None
+    partials = 0
 
     async with websockets.connect(url, max_size=None) as ws:
         await ws.send(json.dumps({"type": "start", "language": language, "sample_rate": 16000}))
         await ws.recv()
 
         async def read_until_final() -> dict:
-            nonlocal first_text
+            nonlocal first_text, partials
             while True:
                 msg = json.loads(await ws.recv())
-                if msg["type"] in ("partial", "final") and first_text is None:
+                if msg["type"] == "partial":
+                    partials += 1
+                has_text = msg.get("stable") or msg.get("unstable") or msg.get("text")
+                if msg["type"] in ("partial", "final") and has_text and first_text is None:
                     first_text = time.perf_counter()
                 if msg["type"] in ("final", "error"):
                     return msg
@@ -59,6 +63,9 @@ async def run_call(url: str, pcm: bytes, language: str, idx: int) -> dict:
         "audio_s": round(len(pcm) / 32000, 2),
         "first_text_ms": round((first_text - start) * 1000) if first_text else None,
         "final_after_audio_end_ms": round((done - audio_end) * 1000),
+        "partials": partials,
+        "decodes": msg.get("decodes"),
+        "decode_ms": msg.get("decode_ms"),
         "text": msg.get("text", msg.get("message", "")),
     }
 
