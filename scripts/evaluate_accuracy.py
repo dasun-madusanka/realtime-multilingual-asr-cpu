@@ -57,7 +57,8 @@ def main() -> None:
     parser.add_argument("--samples", default=str(ROOT / "samples"))
     parser.add_argument("--modes", nargs="+", default=["offline", "streaming"],
                         choices=["offline", "streaming"])
-    parser.add_argument("--out", default=None, help="folder for accuracy.csv / accuracy.md")
+    parser.add_argument("--out", default=None, help="folder for <name>.csv / <name>.md")
+    parser.add_argument("--name", default="accuracy", help="file name, e.g. accuracy_whisper")
     args = parser.parse_args()
 
     os.environ.setdefault("ASR_ENGINE", "qwen")
@@ -93,7 +94,7 @@ def main() -> None:
 
     print_summary(rows)
     if args.out:
-        save(rows, Path(args.out))
+        save(rows, Path(args.out), args.name, settings.asr_engine)
 
 
 def print_summary(rows: list[dict]) -> None:
@@ -107,22 +108,24 @@ def print_summary(rows: list[dict]) -> None:
                 print(f"  {mode:9s} {metric}: {errors / total:6.1%}  ({errors}/{total}, {len(sel)} files)")
 
 
-def save(rows: list[dict], out: Path) -> None:
+def save(rows: list[dict], out: Path, name: str, engine: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    with (out / "accuracy.csv").open("w", newline="", encoding="utf-8") as f:
+    with (out / f"{name}.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
     lines = [
+        f"Engine: `{engine}`",
+        "",
         "| File | Mode | Metric | Error rate | Errors / total | RTF | Output |",
         "|------|------|--------|-----------|----------------|-----|--------|",
     ]
     for r in rows:
         lines.append(f"| {r['file']} | {r['mode']} | {r['metric']} | {r['rate']:.1%} "
                      f"| {r['errors']}/{r['total']} | {r['rtf']} | {r['output']} |")
-    (out / "accuracy.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"\nSaved {out / 'accuracy.csv'} and {out / 'accuracy.md'}")
+    (out / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\nSaved {out / name}.csv and .md")
 
 
 if __name__ == "__main__":

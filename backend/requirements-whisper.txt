@@ -1,0 +1,2 @@
+# Optional: the alternative model (ASR_ENGINE=whisper). Not needed for Qwen.
+faster-whisper==1.2.1

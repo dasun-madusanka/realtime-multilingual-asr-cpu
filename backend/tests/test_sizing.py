@@ -9,7 +9,8 @@ sizing = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sizing)
 
 BASE = dict(cpu_per_audio=2.0, rss_mb=1024, speech_ratio=1.0, headroom=0.0,
-            threads_per_worker=4, server_vcpu=32, server_ram_gb=64, reserved_ram_gb=4)
+            threads_per_worker=4, server_vcpu=32, server_ram_gb=64, reserved_ram_gb=4,
+            shared_ram_gb=0)
 
 
 def test_cores_scale_with_calls():
@@ -29,3 +30,8 @@ def test_silence_and_headroom_change_the_estimate():
 def test_ram_can_be_the_limit():
     e = sizing.estimate(50, Namespace(**{**BASE, "rss_mb": 8192, "threads_per_worker": 1}))
     assert e["limit"] == "RAM"
+
+
+def test_shared_weights_count_once_per_server():
+    e = sizing.estimate(50, Namespace(**{**BASE, "shared_ram_gb": 2}))
+    assert e["ram_gb"] == 25 + 4 * (4 + 2)   # 25 workers x 1 GB + 4 servers x (OS + shared)

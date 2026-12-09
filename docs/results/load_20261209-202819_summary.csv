@@ -1,0 +1,5 @@
+streams,ok,failed,audio_s,wall_s,avg_first_text_ms,max_first_text_ms,avg_final_after_end_ms,max_final_after_end_ms,avg_error_rate,avg_cpu_pct,peak_cpu_pct,avg_cores_busy,peak_rss_mb,cpu_s_per_audio_s
+1,1,0,15.1,25.3,4374,4374,9905,9905,0.0526,31.6,35.6,3.79,503,6.37
+2,2,0,26.7,33.7,6726,8571,16197,18486,0.1513,32.2,34.6,3.86,502,4.87
+3,3,0,41.5,52.4,17198,39599,32859,37196,0.1778,32.7,35.0,3.92,506,4.94
+4,4,0,45.7,60.3,22425,48281,37037,45082,0.1333,32.7,35.7,3.92,469,5.16

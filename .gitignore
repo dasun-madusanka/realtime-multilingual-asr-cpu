@@ -16,6 +16,11 @@ models/
 *.bin
 *.onnx
 
+# C runtime build (made by runtimes/qwen-asr-c/build.ps1)
+runtimes/qwen-asr-c/src/
+runtimes/qwen-asr-c/openblas/
+runtimes/qwen-asr-c/bin/
+
 # Load test output
 loadtest/results/*
 !loadtest/results/.gitkeep

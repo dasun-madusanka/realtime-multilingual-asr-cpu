@@ -9,6 +9,8 @@
 | OS | Windows 11 |
 | Model | Qwen3-ASR-0.6B |
 | Runtime | `qwen-asr` 0.0.6 (Transformers 4.57.6 backend), PyTorch 2.15.0 CPU, Python 3.12 |
+| C runtime | antirez/qwen-asr @ 9246942 + OpenBLAS 0.3.34, MSYS2 gcc 12.1 (section 9) |
+| Alternative | faster-whisper 1.2.1 (CTranslate2 4.9.2), Whisper small int8 (section 10) |
 | CPU features | AVX2, no AVX-512 / no hardware bf16 |
 | Free RAM during tests | ~0.7–1.5 GB (other apps open), which matters for the results below |
 
@@ -185,51 +187,180 @@ Method ([../loadtest/sizing.py](../loadtest/sizing.py), output in [results/sizin
 
 ```
 vCPU    = calls x CPU-s per audio-s x speech share x (1 + 30% headroom)
-workers = vCPU / threads per worker            (one model process each, ~1.3 GB)
-RAM     = workers x 1.3 GB + 4 GB per server
-servers = max(vCPU / 32, RAM / 60 GB)          (32 vCPU / 64 GB servers)
+workers = vCPU / threads per worker             (one model process each)
+RAM     = workers x private RAM + per server (4 GB OS + shared weights)
+servers = max(vCPU / 32, RAM / usable RAM)      (32 vCPU / 64 GB servers)
 ```
 
-**A. Based on this laptop's measurements**: 3.2 CPU-s per audio-s (1.86 for a single-thread decode x
-1.74 streaming overhead, both measured), 2 threads per worker, speech 100% of the time (worst case).
+Every scenario uses **2 threads per worker**: the smallest setting that keeps one call faster than
+real time (1 thread gives RTF 1.88 in Python and 1.04 in C, too slow to keep up).
 
-| Call legs | Estimated vCPU | Estimated RAM | Estimated servers | Reason / assumption |
-|---|---|---|---|---|
-| 50 | 208 | 161 GB | 7 | 3.2 cores per call + 30% headroom; CPU-bound |
-| 100 | 416 | 317 GB | 13 | scales linearly, calls are independent |
-| 200 | 832 | 633 GB | 26 | " |
-| 500 | 2,080 | 1,581 GB | 65 | " |
-| 1,000 | 4,160 | 3,161 GB | 130 | " |
+Inputs:
 
-**B. Optimised setup** (each assumption marked, none measured here):
+| Scenario | CPU-s per audio-s | Where it comes from | RAM per worker |
+|---|---|---|---|
+| A. Python int8 | 4.5 | 2.59 (2-thread decode, measured) x 1.74 streaming overhead (measured) | 1.3 GB private |
+| C. C runtime, bf16 | 3.3 | 1.45 (2-thread decode, measured) x 2.3 streaming overhead (measured) | ~1.0 GB private + 1.8 GB shared per server* |
+| B. Optimised C runtime | 1.0 | assumptions below | same as C |
 
-| Call legs | Estimated vCPU | Estimated RAM | Estimated servers | Reason / assumption |
-|---|---|---|---|---|
-| 50 | 39 | 34 GB | 2 | 1.0 CPU-s per audio-s, speech 60% of call time |
-| 100 | 78 | 62 GB | 3 | " |
-| 200 | 156 | 120 GB | 5 | " |
-| 500 | 390 | 300 GB | 13 | " |
-| 1,000 | 780 | 596 GB | 25 | " |
+\* The C runtime memory-maps the weight file, so workers on one server share it. The split (1.75 GB
+mapped, ~1.0 GB private for the f32 encoder copy and decoder buffers) is from the runtime's README; I
+couldn't confirm it here because Windows trims pages when only ~1 GB is free.
 
-How B gets from 3.2 to 1.0 CPU-s per audio-s (assumptions):
-- **Server CPU with AVX-512 VNNI or AMX** runs int8 maths ~1.5–2x faster per core than this laptop's AVX2.
-- **Partials every 2 s instead of 1 s**: streaming overhead drops from ~1.7x towards ~1.3x.
-- **Batching**: decoding segments from several calls in one `generate` call (the package supports
-  batches) reads the weights once for all of them. This is usually the biggest win for many calls.
+| Call legs | A. Python int8: vCPU / RAM / servers | C. C runtime: vCPU / RAM / servers | B. Optimised: vCPU / RAM / servers |
+|---|---|---|---|
+| 50 | 293 / 227 GB / **10** | 215 / 149 GB / **7** | 39 / 32 GB / **2** |
+| 100 | 585 / 448 GB / **19** | 429 / 297 GB / **14** | 78 / 57 GB / **3** |
+| 200 | 1,170 / 891 GB / **37** | 858 / 586 GB / **27** | 156 / 107 GB / **5** |
+| 500 | 2,925 / 2,226 GB / **92** | 2,145 / 1,468 GB / **68** | 390 / 271 GB / **13** |
+| 1,000 | 5,850 / 4,446 GB / **183** | 4,290 / 2,928 GB / **135** | 780 / 535 GB / **25** |
+
+All three are CPU-bound; RAM is never the limit.
+
+How B gets from 3.3 to 1.0 CPU-s per audio-s (assumptions, none measured here):
+- **Server CPU with AVX-512 / AMX** runs the matrix maths ~1.5–2x faster per core than this laptop's AVX2.
+- **Partials every 2 s instead of 1 s**: streaming overhead drops from ~2x towards ~1.3x.
+- **Batching**: decoding segments from several calls together reads the weights once for all of them.
+  This is usually the biggest win when there are many calls.
 - **Speech 60% of call time**: one call leg carries one person's voice, and the segmenter already skips
-  silence, so the CPU isn't used while that person listens.
+  silence, so no CPU is used while that person listens.
 
 Reasoning notes:
 - The rate is per call, so the estimate is linear. Real systems get slightly better per call at scale
-  (batching, statistical multiplexing of silence) and the headroom covers peaks.
-- RAM is never the limit: workers cost ~1.3 GB each, and servers run out of CPU first.
-- The first thing to measure on a real server is the same thread-scaling table and the load test with
-  several workers. The CPU-s per audio-s number from that run replaces the 3.2 / 1.0 above.
+  (batching, silence on many calls at once), and the headroom covers peaks.
+- Correction: an earlier version of this table used 3.2 CPU-s per audio-s for Python, which was the
+  1-thread cost paired with 2-thread workers. It is now 4.5, the consistent 2-thread number.
+- The first thing to measure on a real server is the same thread-scaling table and a load test with
+  several workers. Its CPU-s per audio-s replaces the numbers above.
 
-## 9. C++ runtime investigation
+## 9. C++ runtime investigation (measured)
 
-## 10. Alternative model comparison
+### Options looked at
+
+| Runtime | What it is | Windows | Result |
+|---|---|---|---|
+| [antirez/qwen-asr](https://github.com/antirez/qwen-asr) | Pure C, loads the HF safetensors directly, bf16 weights, AVX2 kernels + BLAS | Linux/macOS only | **Built and used** (with a small Windows shim) |
+| [CrispASR](https://github.com/CrispStrobe/CrispASR) | C++ / ggml (whisper.cpp fork) with a Qwen3-ASR backend, GGUF models | needs CMake + MSVC; no CPU-only Windows binary | Not tried, no CMake/MSVC on this machine |
+| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) + [Qwen3-ASR GGUF](https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf) | ggml, Q8_0 850 MB, reported WER same as bf16 on LibriSpeech | needs CMake + Vulkan SDK / MSVC | Not tried, same reason |
+
+### What was done
+
+- `runtimes/qwen-asr-c/build.ps1` downloads antirez/qwen-asr at a fixed commit and the official OpenBLAS
+  0.3.34 build, then compiles with MSYS2 gcc 12 (`-O3 -march=native`).
+- The code is POSIX only in one place: `mmap` for the weights. `win_compat/` adds a read-only `mmap`
+  using `CreateFileMapping` and a `sysconf` for the CPU count. No changes to the upstream source.
+- `asr_worker.c` is a small long-running wrapper: it loads the model once and reads
+  `"<language> <samples>\n" + PCM` from stdin, answers one line of text. The backend talks to it from
+  `app/asr/cpp_engine.py`, so it's just another engine: `ASR_ENGINE=qwen_cpp`. The segmenter, partials,
+  WebSocket protocol and UI are unchanged.
+- Without BLAS it was 0.10x real time (encoder 109 s for 15 s of audio). With OpenBLAS: 1.10x.
+
+### Results (same samples, same scripts)
+
+Single decode, id_01 (11.6 s), [results/threads.md](results/threads.md):
+
+| Threads | Python int8: RTF / CPU-s per audio-s | C runtime bf16: RTF / CPU-s per audio-s |
+|---|---|---|
+| 1 | 1.88 / 1.86 | 1.04 / 1.03 |
+| 2 | 1.31 / 2.59 | 0.83 / 1.45 |
+| 4 | 1.24 / 4.82 | **0.68 / 2.04** |
+| 6 | 1.25 / 7.32 | 0.74 / 3.14 |
+
+Accuracy, [results/accuracy_qwen_cpp.md](results/accuracy_qwen_cpp.md):
+
+| | Python int8 offline / streaming | C runtime offline / streaming |
+|---|---|---|
+| WER (en + id) | 15.9% / 19.3% | **8.0% / 9.1%** |
+| CER (zh) | 0% / 0% | 0% / 0% |
+
+Load test, 1–4 calls (Python at 6 threads, C at 4), `results/load_20261209-191723_*` and `load_20261209-202113_*`:
+
+| Streams | Final after audio end: Python / C | CPU-s per audio-s: Python / C | Avg CPU: Python / C |
+|---|---|---|---|
+| 1 | 19.9 s / **11.0 s** | 12.7 / 4.7 | 45% / 22% |
+| 2 | 35.4 s / **20.3 s** | 10.8 / 4.0 | 48% / 24% |
+| 3 | 57.6 s / **31.5 s** | 10.7 / 3.4 | 49% / 24% |
+| 4 | 48.0 s / **31.1 s** | 10.0 / 3.4 | 49% / 24% |
+
+What this shows:
+- **The C runtime is better on every axis except RAM**: ~1.8x less CPU per audio second, ~1.8x lower
+  final latency, and half the word errors, because it runs the original bf16 weights with hand-written
+  AVX2 bf16 kernels instead of emulated bf16 or lossy int8.
+- **RAM**: ~2.3–2.7 GB per process vs ~1.2–1.4 GB, since the encoder is kept in f32. Part of it is the
+  shared mmap of the weights (see section 8).
+- **Same bottleneck**: CPU stays at ~24% while latency grows with calls. One worker still decodes one
+  segment at a time; the scaling idea (many workers) applies to both runtimes.
+- Not tried: int8/Q8 in C (antirez only has it on GPU; transcribe.cpp has Q8_0 GGUF on CPU), which
+  would cut RAM and likely CPU further.
+
+## 10. Alternative model comparison (measured)
+
+**Whisper small** (244M parameters, multilingual) through **faster-whisper** 1.2.1 (CTranslate2, int8),
+greedy decoding like Qwen. Plugged in as `ASR_ENGINE=whisper` ([../backend/app/asr/whisper_engine.py](../backend/app/asr/whisper_engine.py)),
+so it runs through the same segmenter, server and scripts.
+
+| | Qwen3-ASR 0.6B, Python int8 | Qwen3-ASR 0.6B, C runtime bf16 | Whisper small, int8 |
+|---|---|---|---|
+| WER en+id, offline / streaming | 15.9% / 19.3% | **8.0% / 9.1%** | 13.6% / 15.9% |
+| CER zh | 0% | 0% | 0% |
+| RTF, one 11.6 s decode, 4 threads | 1.24 | 0.68 | **0.44** |
+| CPU-s per audio-s, single decode, 1 thread | 1.86 | 1.03 | **0.77** |
+| CPU-s per audio-s, live streaming (load test) | 10.0–12.7 (6 thr) | **3.4–4.7** | 4.9–6.4 |
+| Final after audio end, 1 / 4 calls | 19.9 / 48.0 s | 11.0 / 31.1 s | **9.9** / 37.0 s |
+| First text, 4 calls (avg) | 10.3 s | **7.5 s** | 22.4 s |
+| RAM | ~1.3 GB | ~2.5 GB | **~0.35–0.5 GB** |
+| Languages | 30 + 22 Chinese dialects | same | 99 |
+
+Sources: [results/accuracy_whisper_small.md](results/accuracy_whisper_small.md), [results/threads.md](results/threads.md),
+`results/load_20261209-202819_*`.
+
+Findings:
+- **Whisper is the fastest for one whole file and needs ~5x less RAM**, but it **gets more expensive when
+  streaming**. Whisper always processes a 30 s window, padding short audio with silence, so each 1–2 s
+  partial costs almost as much as a full segment. With 3–4 calls its first-text latency jumped to
+  17–22 s, worse than both Qwen runtimes.
+- **Accuracy**: Whisper small makes more errors on Indonesian ("satellite" for "satelit", "saluler",
+  "menelopon") and English than Qwen in bf16. Chinese was perfect for all three.
+- **Pick**: for live calls, Qwen3-ASR in the C runtime. Whisper small is the better choice when RAM is
+  tight or for offline batch transcription. Whisper's well-known weakness of inventing text on silence
+  didn't show up here because the segmenter never sends silence-only audio.
+
+Not tried (from reading only): SenseVoice-Small (non-autoregressive, very fast, but no Indonesian) and
+Whisper large-v3-turbo (more accurate, ~3–4x the CPU of small).
 
 ## 11. Limitations
 
+- **Small test set**: 4 clips, ~45 s of audio. Enough to compare runtimes on the same audio, not to state
+  a model's accuracy. Use 50–100 clips per language (e.g. FLEURS test) for that.
+- **Noisy machine**: a laptop with ~1 GB free RAM and other apps running. Windows paged memory out
+  during some runs, so RAM figures are approximate and the timing is a few % noisy (best of 2 runs used).
+- **Not telephony audio**: the clips are clean 16 kHz recordings. Real calls are 8 kHz, compressed and
+  noisy; accuracy will be lower and needs its own test.
+- **One model per server process** in the current code: one decode at a time, so concurrency is limited
+  by design (sections 7, 9). Multi-worker scaling is designed (architecture.md) but not built.
+- **Streaming is re-decoding**, not true incremental decoding: every partial re-reads the current segment.
+  Simple and robust, but it costs ~2x the CPU of a single decode.
+- **Energy-based segmenter**: works on these clips; background noise or music would need a real VAD
+  (e.g. Silero).
+- **Scoring**: simple normalisation; abbreviations ("dll." vs "dan lain-lain") and numbers written as
+  words vs digits count as errors.
+- **Sizing is extrapolated** from one laptop; section 8 shows which numbers are measured and which assumed.
+- The C runtime is built with `-march=native`, so the binary is tuned to the build machine; build it on
+  the target server.
+
 ## 12. Conclusion and next steps
+
+- Qwen3-ASR-0.6B runs on CPU only, in real time for one call on a 6-core laptop, with live partial text
+  and good accuracy in all three languages.
+- The Python/PyTorch path needed int8 and dtype tricks to get there, and int8 cost accuracy on Indonesian.
+- The **C runtime (antirez/qwen-asr + OpenBLAS) is the clear winner**: ~1.8x less CPU, ~1.8x lower latency,
+  half the errors, at the price of ~1 GB more RAM. It is integrated as `ASR_ENGINE=qwen_cpp` behind the
+  same interface, so switching is a config change.
+- Whisper small is a good fallback when RAM is tight, but streams less efficiently.
+
+Next steps, in order of expected impact:
+1. Run several C workers per server behind a queue (architecture.md), and measure on a real server CPU.
+2. Batch segments from different calls into one decode.
+3. Try Q8_0 in a ggml runtime (transcribe.cpp / CrispASR) to cut RAM and CPU.
+4. Send partials every 2 s and stop re-decoding unchanged audio.
+5. Test on real 8 kHz call audio and a larger labelled set per language.
