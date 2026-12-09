@@ -1,9 +1,10 @@
 import io
+import struct
 import wave
 
 import pytest
 
-from app.audio import InvalidAudioError, read_wav
+from app.audio import InvalidAudioError, pcm16_to_float32, read_wav
 
 
 def make_wav(rate=16000, channels=1, width=2, seconds=1.0) -> bytes:
@@ -35,3 +36,16 @@ def test_stereo_rejected():
 def test_not_a_wav():
     with pytest.raises(InvalidAudioError):
         read_wav(b"this is not audio")
+
+
+def test_pcm16_to_float32_range():
+    pcm = struct.pack("<3h", -32768, 0, 32767)
+    audio = pcm16_to_float32(pcm)
+    assert audio.dtype.name == "float32"
+    assert audio[0] == -1.0
+    assert audio[1] == 0.0
+    assert audio[2] == pytest.approx(1.0, abs=1e-4)
+
+
+def test_pcm16_odd_length_is_trimmed():
+    assert pcm16_to_float32(b"\x00\x00\x01").size == 1

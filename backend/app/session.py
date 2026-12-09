@@ -31,12 +31,13 @@ class CallSession:
     async def finish(self) -> dict:
         t0 = time.perf_counter()
         # Inference is CPU-bound, keep it off the event loop.
-        text = await asyncio.to_thread(self.engine.transcribe, bytes(self.buffer), self.language)
+        result = await asyncio.to_thread(self.engine.transcribe, bytes(self.buffer), self.language)
         now = time.perf_counter()
 
         return {
             "type": "final",
-            "text": text,
+            "text": result.text,
+            "language": result.language,
             "audio_seconds": round(self.audio_seconds, 2),
             "processing_ms": round((now - t0) * 1000),
             "total_ms": round((now - self.started_at) * 1000),

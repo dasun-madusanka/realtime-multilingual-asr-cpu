@@ -1,6 +1,11 @@
-fastapi==0.115.6
+# Install CPU-only torch first, otherwise pip pulls the large CUDA build:
+#   pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+fastapi==0.166.0
 uvicorn[standard]==0.34.0
 python-dotenv==1.0.1
 numpy>=1.26,<3
 psutil==6.1.1
 huggingface_hub>=0.27
+
+qwen-asr==0.0.6
+soundfile>=0.12
