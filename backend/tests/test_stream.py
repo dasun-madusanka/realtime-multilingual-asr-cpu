@@ -8,6 +8,19 @@ def test_health():
         assert client.get("/health").json()["status"] == "ok"
 
 
+def test_metrics_counts_active_calls():
+    with TestClient(app) as client:
+        before = client.get("/metrics").json()
+        assert before["active_calls"] == 0
+        assert before["rss_mb"] > 0
+        assert before["cpu_seconds"] >= 0
+
+        with client.websocket_connect("/ws/transcribe"):
+            assert client.get("/metrics").json()["active_calls"] == 1
+
+        assert client.get("/metrics").json()["active_calls"] == 0
+
+
 def test_stream_start_audio_stop():
     with TestClient(app) as client:
         with client.websocket_connect("/ws/transcribe") as ws:

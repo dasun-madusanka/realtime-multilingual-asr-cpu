@@ -29,6 +29,7 @@ async def transcribe(ws: WebSocket) -> None:
     async def send_error(message: str) -> None:
         await send({"type": "error", "message": message})
 
+    ws.app.state.active_calls += 1
     try:
         while True:
             msg = await ws.receive()
@@ -101,5 +102,6 @@ async def transcribe(ws: WebSocket) -> None:
         await send_error("Internal server error")
         await ws.close()
     finally:
+        ws.app.state.active_calls -= 1
         if session:
             session.cancel()

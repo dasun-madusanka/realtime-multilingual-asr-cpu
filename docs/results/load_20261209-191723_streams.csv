@@ -1,0 +1,11 @@
+streams,stream,file,language,status,audio_s,first_text_ms,final_after_end_ms,partials,model_ms,text,metric,error_rate
+1,0,en_01.wav,en,final,15.05,4193,19859,2,34054,"Hmm. Oh, yeah, yeah. He wasn't even that big when I started listening to him. But. And his solo music didn't do overly well, but he did very well when he started writing for other. People.",WER,0.0
+2,0,en_01.wav,en,final,15.05,2531,34487,2,48675,"Hmm. Oh, yeah, yeah. He wasn't even that big when I started listening to him. But. And his solo music didn't do overly well, but he did very well when he started writing for other. People.",WER,0.0
+2,1,id_01.wav,id,final,11.64,3804,36286,1,47083,Telepon saat lid biasanya bukan merupakan pengganti telepon cellular karena anda harus berada di luar ruangan dengan jarak. Pandangan jelas kesalit untuk menelpon.,WER,0.3333
+3,0,en_01.wav,en,final,15.05,2500,60637,2,74834,"Hmm. Oh, yeah, yeah. He wasn't even that big when I started listening to him. But. And his solo music didn't do overly well, but he did very well when he started writing for other. People.",WER,0.0
+3,1,id_01.wav,id,final,11.64,3701,53314,1,64102,Telepon saat lid biasanya bukan merupakan pengganti telepon cellular karena anda harus berada di luar ruangan dengan jarak. Pandangan jelas kesalit untuk menelpon.,WER,0.3333
+3,2,id_02.wav,id,final,14.82,5201,58781,1,72375,Perempuan harus menyadari bahwa perbedaan budaya dapat mengakibatkan apa yang mereka anggap sebagai pelacihan dan. tidak carang hal tersebut diukutipula dengan cengkraman di layangannya dan lain-lain.,WER,0.3462
+4,0,en_01.wav,en,final,15.05,2921,62185,2,76375,"Hmm. Oh, yeah, yeah. He wasn't even that big when I started listening to him. But. And his solo music didn't do overly well, but he did very well when he started writing for other. People.",WER,0.0
+4,1,id_01.wav,id,final,11.64,4749,63774,1,74562,Telepon saat lid biasanya bukan merupakan pengganti telepon cellular karena anda harus berada di luar ruangan dengan jarak. Pandangan jelas kesalit untuk menelpon.,WER,0.3333
+4,2,id_02.wav,id,final,14.82,8852,45878,1,59468,Perempuan harus menyadari bahwa perbedaan budaya dapat mengakibatkan apa yang mereka anggap sebagai pelacihan dan. tidak carang hal tersebut diukutipula dengan cengkraman di layangannya dan lain-lain.,WER,0.3462
+4,3,zh_01.wav,zh,final,4.2,24535,20239,0,23618,甚至出现交易几乎停滞的情况。,CER,0.0

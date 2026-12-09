@@ -94,29 +94,137 @@ One stream at a time, real-time pacing, `PRECISION=int8`, 6 threads, ~0.7 GB fre
 - Segment boundaries cost some accuracy compared with decoding the whole file at once, for example
   "jarak. Pandangan jelas" instead of "jarak pandang yang jelas" at the 8 s cut in id_01.
 
-## 5. CPU and memory
+## 5. CPU and memory (measured)
 
-## 6. Accuracy
+How it was measured: the backend exposes `GET /metrics` (cumulative CPU seconds and RSS of the server
+process). The load test polls it every second, so the numbers cover the server only, not the load
+generator. `scripts/benchmark_threads.py` measures one decode in isolation.
 
-| File | Reference | Output | WER / CER |
-|------|-----------|--------|-----------|
+**Memory**
+- Model process at steady state: **~1.2–1.4 GB** RSS (int8). Peak during start-up ~2.3 GB while weights
+  are converted, so several workers on one server should start one after another.
+- Memory doesn't grow with the number of calls: all calls share one model; a call only adds its audio
+  buffer (32 KB per second of audio).
+- RSS readings on this laptop are noisy because Windows pages memory out under pressure (~1.3 GB free).
+
+**CPU**
+- With one model and `CPU_THREADS=6`, server CPU stayed at **45–50% of the 12 logical CPUs** however many
+  calls were running. Only one decode runs at a time, so extra calls wait instead of using the idle cores.
+- Thread scaling of a single decode ([results/threads.md](results/threads.md)):
+
+| Threads | RTF | CPU-s per audio-s | Speed-up |
+|---|---|---|---|
+| 1 | 1.88 | 1.86 | 1.0x |
+| 2 | 1.31 | 2.59 | 1.4x |
+| 4 | 1.24 | 4.82 | 1.5x |
+| 6 | 1.25 | 7.32 | 1.5x |
+
+  Generating text is one token after another, and each step is too small to split well across threads.
+  Six threads buy 1.5x speed for 4x the CPU. Consequences:
+  - Default changed to `CPU_THREADS=4`: same speed as 6, 35% less CPU.
+  - At scale, many workers with 1–2 threads each are 2–4x cheaper per call than one wide worker.
+- Live streaming costs ~1.7x the CPU of decoding the same audio once (12.7 vs 7.3 CPU-s per audio-s at
+  6 threads), because the in-progress segment is decoded again for every partial.
+
+## 6. Accuracy (measured)
+
+`scripts/evaluate_accuracy.py`, full results in [results/accuracy.md](results/accuracy.md).
+WER for English and Indonesian, CER for Mandarin (no spaces between words). Text is lowercased and
+punctuation removed before scoring.
+
+| File | Offline int8 | Streaming int8 | Offline bf16 |
+|------|--------------|----------------|--------------|
+| en_01 (WER) | 2.6% (1/38) | 0.0% (0/38) | 0.0% |
+| id_01 (WER) | 8.3% (2/24) | 33.3% (8/24) | 4.2% |
+| id_02 (WER) | 42.3% (11/26) | 34.6% (9/26) | 19.2% |
+| zh_01 (CER) | 0.0% (0/13) | 0.0% (0/13) | 0.0% |
+| **All WER** | **15.9%** (14/88) | **19.3%** (17/88) | **6.8%** (6/88) |
+
+- *Offline* = whole file in one decode. *Streaming* = cut into segments like the live server, i.e. what
+  a caller gets. *bf16* = outputs recorded in section 2 (same day, same files), scored afterwards.
+- **English and Mandarin are near perfect** in every mode.
+- **Indonesian suffers from int8**: id_02 goes from 19.2% (bf16) to 42.3% (int8). The int8 output has
+  invented words ("meremeka", "nyanyi"). So the 5–10x speed-up of int8 has a real accuracy cost for
+  Indonesian. Options: per-channel or weight-only int8, keeping attention layers in higher precision, or
+  bf16 on a CPU with native bf16 (AVX-512-BF16 / AMX).
+- **Segmenting costs accuracy at the cuts**: id_01 drops from 8.3% to 33.3%, mostly around the forced
+  8 s cut ("jarak. Pandangan jelas kesalit" vs "jarak pandang yang jelas ke satelit").
+- Scoring caveat: the id_02 reference ends with the abbreviation "dll.", while the model writes
+  "dan lain-lain". That counts as 3 errors (1 substitution + 2 insertions) for a correct result, so 3 of
+  bf16's 5 errors on id_02 are this.
+- With 4 clips this is a sanity check, not a benchmark. A fair comparison needs 50–100 clips per
+  language, e.g. the FLEURS test split.
 
 ## 7. Concurrency test (measured)
 
-| Streams | Avg first text | Avg final latency | CPU % | RAM |
-|---------|----------------|-------------------|-------|-----|
+`loadtest/run_load_test.py --levels 1 2 3 4`, calls start 250 ms apart, each streams a different sample at
+real-time speed (en, id, id, zh), `CPU_THREADS=6`. Raw data: `results/load_20261209-191723_*`.
 
-Early observation (zh_01, before live partials and startup warm-up were added): 1 stream got its final text 4.8 s after the audio ended. With 2 streams the second one got it after 9.3 s, because both calls share one model and decode one at a time.
+| Streams | Avg first text | Avg final after audio end | Max final after audio end | Avg WER/CER | Avg CPU | Peak RAM | CPU-s per audio-s |
+|---|---|---|---|---|---|---|---|
+| 1 | 4.2 s | 19.9 s | 19.9 s | 0.0% | 45% | 2.3 GB* | 12.7 |
+| 2 | 3.2 s | 35.4 s | 36.3 s | 16.7% | 48% | 1.4 GB | 10.8 |
+| 3 | 3.8 s | 57.6 s | 60.6 s | 22.7% | 49% | 1.2 GB | 10.7 |
+| 4 | 10.3 s | 48.0 s | 63.8 s | 17.0% | 49% | 1.2 GB | 10.0 |
 
-## 8. Sizing estimate (estimated)
+\* includes the start-up peak; steady state ~1.2–1.4 GB.
 
-| Call legs | vCPU | RAM | Servers | Reason / assumption |
-|-----------|------|-----|---------|---------------------|
-| 50 | | | | |
-| 100 | | | | |
-| 200 | | | | |
-| 500 | | | | |
-| 1,000 | | | | |
+What happens as calls are added:
+- **First text stays fast (2.5–5 s) for the first 3 calls**, because new segments of a waiting call are
+  picked up between other calls' decodes. At 4 calls the last one (zh_01) waited 24.5 s for its first text.
+- **Final latency grows with every call** (20 s → 35 s → 58 s), while CPU stays flat at ~49%. The bottleneck
+  is the single model lock, not the CPU: calls queue for the one decoder.
+- Accuracy doesn't change with load (same text per file at every level); the average moves only because
+  different files are in the mix.
+- **Capacity of this laptop: 1 concurrent call**, and even that one isn't truly real time (final text
+  ~20 s late for 15 s of speech). First-text latency is fine up to ~3 calls.
+
+## 8. Sizing estimate (estimated, not measured)
+
+Method ([../loadtest/sizing.py](../loadtest/sizing.py), output in [results/sizing.md](results/sizing.md)):
+
+```
+vCPU    = calls x CPU-s per audio-s x speech share x (1 + 30% headroom)
+workers = vCPU / threads per worker            (one model process each, ~1.3 GB)
+RAM     = workers x 1.3 GB + 4 GB per server
+servers = max(vCPU / 32, RAM / 60 GB)          (32 vCPU / 64 GB servers)
+```
+
+**A. Based on this laptop's measurements**: 3.2 CPU-s per audio-s (1.86 for a single-thread decode x
+1.74 streaming overhead, both measured), 2 threads per worker, speech 100% of the time (worst case).
+
+| Call legs | Estimated vCPU | Estimated RAM | Estimated servers | Reason / assumption |
+|---|---|---|---|---|
+| 50 | 208 | 161 GB | 7 | 3.2 cores per call + 30% headroom; CPU-bound |
+| 100 | 416 | 317 GB | 13 | scales linearly, calls are independent |
+| 200 | 832 | 633 GB | 26 | " |
+| 500 | 2,080 | 1,581 GB | 65 | " |
+| 1,000 | 4,160 | 3,161 GB | 130 | " |
+
+**B. Optimised setup** (each assumption marked, none measured here):
+
+| Call legs | Estimated vCPU | Estimated RAM | Estimated servers | Reason / assumption |
+|---|---|---|---|---|
+| 50 | 39 | 34 GB | 2 | 1.0 CPU-s per audio-s, speech 60% of call time |
+| 100 | 78 | 62 GB | 3 | " |
+| 200 | 156 | 120 GB | 5 | " |
+| 500 | 390 | 300 GB | 13 | " |
+| 1,000 | 780 | 596 GB | 25 | " |
+
+How B gets from 3.2 to 1.0 CPU-s per audio-s (assumptions):
+- **Server CPU with AVX-512 VNNI or AMX** runs int8 maths ~1.5–2x faster per core than this laptop's AVX2.
+- **Partials every 2 s instead of 1 s**: streaming overhead drops from ~1.7x towards ~1.3x.
+- **Batching**: decoding segments from several calls in one `generate` call (the package supports
+  batches) reads the weights once for all of them. This is usually the biggest win for many calls.
+- **Speech 60% of call time**: one call leg carries one person's voice, and the segmenter already skips
+  silence, so the CPU isn't used while that person listens.
+
+Reasoning notes:
+- The rate is per call, so the estimate is linear. Real systems get slightly better per call at scale
+  (batching, statistical multiplexing of silence) and the headroom covers peaks.
+- RAM is never the limit: workers cost ~1.3 GB each, and servers run out of CPU first.
+- The first thing to measure on a real server is the same thread-scaling table and the load test with
+  several workers. The CPU-s per audio-s number from that run replaces the 3.2 / 1.0 above.
 
 ## 9. C++ runtime investigation
 
