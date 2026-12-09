@@ -52,7 +52,10 @@ button:disabled { background: #bbb; cursor: default; }
   white-space: pre-wrap;
   line-height: 1.5;
 }
-.transcript .partial { color: #888; }
+.transcript .partial { color: #999; }
+.hint { font-size: 0.8rem; color: #888; margin-top: 4px; }
+
+label.inline { display: flex; align-items: center; gap: 6px; }
 
 .metrics { border-collapse: collapse; }
 .metrics td { padding: 4px 16px 4px 0; }

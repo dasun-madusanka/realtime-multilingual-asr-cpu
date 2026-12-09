@@ -2,7 +2,7 @@
 
 A small web app that streams a WAV file to a backend in real time, like one live call leg, and shows the transcript as it comes back. Speech recognition runs on CPU with **Qwen3-ASR**. Supported languages: English, Mandarin Chinese and Bahasa Indonesia.
 
-> Status: work in progress. Qwen3-ASR runs on CPU and the streaming pipeline works end to end. Live partial results are next.
+> Status: work in progress. Qwen3-ASR runs on CPU with live partial results. Accuracy measurement and load testing are next.
 
 ## How it works
 
@@ -15,8 +15,9 @@ Web UI ──(WebSocket: 100 ms PCM chunks)──> FastAPI backend ──> Qwen3
 1. The user picks a 16 kHz mono PCM WAV file in the browser.
 2. The browser reads the WAV header, checks the format and splits the audio into 100 ms chunks.
 3. Chunks are sent over a WebSocket at real-time speed (one chunk every 100 ms).
-4. The backend buffers the audio for that call and runs Qwen3-ASR on it.
-5. Recognized text and latency numbers are sent back and shown in the UI.
+4. The backend cuts the audio into segments at pauses (or every ~8 s) and decodes them with Qwen3-ASR in the background.
+5. While the caller is still speaking, partial text comes back about every second: finished segments as fixed text, the current one as a grey guess.
+6. When the audio ends, the rest is decoded and the final transcript and latency numbers are shown.
 
 See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/protocol.md) for details.
 
@@ -38,7 +39,8 @@ See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/pro
 │   ├── app/
 │   │   ├── main.py            # FastAPI app, startup, /health
 │   │   ├── config.py          # settings from .env
-│   │   ├── session.py         # one call leg: audio buffer + timing
+│   │   ├── session.py         # one call leg: decode worker, partial/final results, timing
+│   │   ├── segmenter.py       # cuts the stream into segments at pauses
 │   │   ├── audio.py           # WAV validation
 │   │   ├── api/stream.py      # /ws/transcribe WebSocket endpoint
 │   │   └── asr/               # ASR engines (dummy, qwen) behind one interface
@@ -137,7 +139,20 @@ Open http://localhost:5500, choose a WAV file from `samples/` and press **Start*
 | Language | `en` → English, `zh` → Chinese, `id` → Indonesian, `auto` → detected by the model | Forcing the language skips detection and avoids mixed-language mistakes |
 | Concurrency | One shared model, one decode at a time (lock) | Loading a model per call would multiply RAM; parallel calls queue instead |
 
-All of these can be changed in `backend/.env`.
+| Token limit | 12 + 8 tokens per second of audio | A cut-off snippet can make the model repeat words; a tight limit stops that quickly |
+
+## Streaming settings
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `PARTIAL_INTERVAL_MS` | 1000 | Re-decode the current segment after this much new audio. Lower = more frequent partials, more CPU |
+| `MAX_SEGMENT_MS` | 8000 | Longest segment before a forced cut. Longer = fewer cut words, but slower partials |
+| `MIN_SILENCE_MS` | 600 | Pause length that ends a segment |
+| `SILENCE_RMS` | 0.01 | Loudness below which a 20 ms frame counts as silence (0..1 scale) |
+
+How partials work is explained in [docs/protocol.md](docs/protocol.md). Measured latency is in [docs/report.md](docs/report.md).
+
+All of these can be changed in `backend/.env`. Set `LOG_LEVEL=DEBUG` to log every model call with its timing and text.
 
 ## Audio format
 

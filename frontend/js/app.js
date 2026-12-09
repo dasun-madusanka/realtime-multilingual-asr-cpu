@@ -3,31 +3,45 @@ const el = (id) => document.getElementById(id);
 const ui = {
   file: el("file"),
   language: el("language"),
+  play: el("play"),
   start: el("start"),
   stop: el("stop"),
   status: el("status"),
-  transcript: el("transcript"),
+  stable: el("stable"),
+  unstable: el("unstable"),
   sent: el("m-sent"),
   first: el("m-first"),
+  partials: el("m-partials"),
   final: el("m-final"),
   total: el("m-total"),
+  decodes: el("m-decodes"),
+  lang: el("m-lang"),
 };
 
+const METRICS = ["sent", "first", "partials", "final", "total", "decodes", "lang"];
+
 let wav = null;
+let audioUrl = null;
+let player = null;
 let ws = null;
 let timer = null;
 let startedAt = 0;
 let firstTextShown = false;
+let partialCount = 0;
+let gotFinal = false;
 
 function setStatus(text, isError = false) {
   ui.status.textContent = text;
   ui.status.classList.toggle("error", isError);
 }
 
-function resetMetrics() {
-  ui.transcript.textContent = "";
-  for (const key of ["sent", "first", "final", "total"]) ui[key].textContent = "-";
+function reset() {
+  ui.stable.textContent = "";
+  ui.unstable.textContent = "";
+  for (const key of METRICS) ui[key].textContent = "-";
   firstTextShown = false;
+  partialCount = 0;
+  gotFinal = false;
 }
 
 ui.file.addEventListener("change", async () => {
@@ -38,6 +52,8 @@ ui.file.addEventListener("change", async () => {
 
   try {
     wav = parseWav(await file.arrayBuffer());
+    if (audioUrl) URL.revokeObjectURL(audioUrl);
+    audioUrl = URL.createObjectURL(file);
     setStatus(`Loaded ${file.name} (${wav.durationSec.toFixed(1)} s)`);
     ui.start.disabled = false;
   } catch (err) {
@@ -46,7 +62,7 @@ ui.file.addEventListener("change", async () => {
 });
 
 ui.start.addEventListener("click", () => {
-  resetMetrics();
+  reset();
   ws = new WebSocket(CONFIG.wsUrl);
   ws.binaryType = "arraybuffer";
 
@@ -59,9 +75,13 @@ ui.start.addEventListener("click", () => {
   };
 
   ws.onmessage = (event) => handleMessage(JSON.parse(event.data));
-  ws.onerror = () => setStatus("Could not connect to the backend.", true);
+  ws.onerror = () => setStatus("Could not connect to the backend. Is it running?", true);
   ws.onclose = () => {
     stopSending();
+    // Keep an earlier server error visible instead of overwriting it.
+    if (!gotFinal && !ui.status.classList.contains("error")) {
+      setStatus("Connection closed before the final transcript arrived.", true);
+    }
     ui.start.disabled = !wav;
     ui.stop.disabled = true;
   };
@@ -84,16 +104,22 @@ function handleMessage(msg) {
       break;
 
     case "partial":
-      showFirstTextLatency();
-      ui.transcript.textContent = msg.text;
+      partialCount++;
+      ui.partials.textContent = partialCount;
+      showText(msg.stable, msg.unstable);
       break;
 
     case "final":
-      showFirstTextLatency();
-      ui.transcript.textContent = msg.text;
-      ui.final.textContent = `${msg.processing_ms} ms`;
+      gotFinal = true;
+      showText(msg.text, "");
+      ui.final.textContent = `${msg.final_ms} ms`;
       ui.total.textContent = `${msg.total_ms} ms`;
-      setStatus("Done.");
+      ui.decodes.textContent = `${msg.decodes} / ${msg.decode_ms} ms`;
+      ui.lang.textContent = msg.language || "-";
+      if (!firstTextShown && msg.first_text_ms != null) {
+        ui.first.textContent = `${msg.first_text_ms} ms`;
+      }
+      setStatus(msg.text ? "Done." : "Done. No speech was recognised.");
       ws.close();
       break;
 
@@ -103,10 +129,17 @@ function handleMessage(msg) {
   }
 }
 
-function showFirstTextLatency() {
-  if (firstTextShown) return;
-  firstTextShown = true;
-  ui.first.textContent = `${Math.round(performance.now() - startedAt)} ms`;
+const CJK = /[　-鿿＀-￯]/;
+
+function showText(stable, unstable) {
+  // Same rule as the server: no space next to Chinese characters.
+  const gap = stable && unstable && !CJK.test(stable.slice(-1) + unstable[0]) ? " " : "";
+  ui.stable.textContent = stable;
+  ui.unstable.textContent = gap + unstable;
+  if (!firstTextShown && (stable || unstable)) {
+    firstTextShown = true;
+    ui.first.textContent = `${Math.round(performance.now() - startedAt)} ms`;
+  }
 }
 
 // Send chunks on a fixed clock so the stream runs at real-time speed.
@@ -116,6 +149,11 @@ function streamAudio() {
   let offset = 0;
   let sent = 0;
   startedAt = performance.now();
+
+  if (ui.play.checked && audioUrl) {
+    player = new Audio(audioUrl);
+    player.play().catch(() => {});  // playback is just for the demo
+  }
 
   const tick = () => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -140,6 +178,10 @@ function streamAudio() {
 function stopSending() {
   clearTimeout(timer);
   timer = null;
+  if (player) {
+    player.pause();
+    player = null;
+  }
 }
 
 function sendStop() {

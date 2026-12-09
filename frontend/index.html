@@ -27,6 +27,11 @@
         </select>
       </label>
 
+      <label class="inline">
+        <input type="checkbox" id="play" checked>
+        Play audio while streaming
+      </label>
+
       <div class="buttons">
         <button id="start" disabled>Start</button>
         <button id="stop" disabled>Stop</button>
@@ -37,16 +42,20 @@
 
     <section>
       <h2>Transcript</h2>
-      <div id="transcript" class="transcript"></div>
+      <div class="transcript"><span id="stable"></span><span id="unstable" class="partial"></span></div>
+      <p class="hint">Grey text is the current guess and may still change.</p>
     </section>
 
     <section>
       <h2>Latency</h2>
       <table class="metrics">
         <tr><td>Audio sent</td><td id="m-sent">-</td></tr>
-        <tr><td>First text after</td><td id="m-first">-</td></tr>
-        <tr><td>Final processing time</td><td id="m-final">-</td></tr>
+        <tr><td>First text after (from start)</td><td id="m-first">-</td></tr>
+        <tr><td>Partial updates</td><td id="m-partials">-</td></tr>
+        <tr><td>Final text after end of audio</td><td id="m-final">-</td></tr>
         <tr><td>Total call time</td><td id="m-total">-</td></tr>
+        <tr><td>Model calls / CPU time</td><td id="m-decodes">-</td></tr>
+        <tr><td>Detected language</td><td id="m-lang">-</td></tr>
       </table>
     </section>
   </main>
