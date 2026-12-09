@@ -2,7 +2,7 @@
 
 A small web app that streams a WAV file to a backend in real time, like one live call leg, and shows the transcript as it comes back. Speech recognition runs on CPU with **Qwen3-ASR**. Supported languages: English, Mandarin Chinese and Bahasa Indonesia.
 
-> Status: working prototype. Qwen3-ASR runs on CPU with live partial results; accuracy, load and sizing results are in [docs/report.md](docs/report.md). The C++ runtime investigation and alternative model comparison are next.
+> Status: complete prototype. Qwen3-ASR runs on CPU with live partial results, in Python or in a C runtime (faster and more accurate), with Whisper as a measured alternative. All results are in [docs/report.md](docs/report.md).
 
 ## How it works
 
@@ -29,6 +29,8 @@ See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/pro
 | Backend | Python 3.10+, FastAPI, Uvicorn | Qwen3-ASR tooling is Python-based; FastAPI has built-in WebSocket support |
 | Streaming | WebSocket | Two-way: audio goes up and text comes down on the same connection |
 | ASR | Qwen3-ASR-0.6B on CPU | Smaller model, practical on a laptop CPU |
+| C runtime | [antirez/qwen-asr](https://github.com/antirez/qwen-asr) + OpenBLAS | ~1.8x less CPU and half the errors of the Python int8 path |
+| Alternative | Whisper small via faster-whisper | Compared on the same pipeline |
 | Load test | Python `asyncio` + `websockets` | Opens several call legs at the same time |
 
 ## Project structure
@@ -43,12 +45,13 @@ See [docs/architecture.md](docs/architecture.md) and [docs/protocol.md](docs/pro
 │   │   ├── segmenter.py       # cuts the stream into segments at pauses
 │   │   ├── audio.py           # WAV validation
 │   │   ├── api/stream.py      # /ws/transcribe WebSocket endpoint
-│   │   └── asr/               # ASR engines (dummy, qwen) behind one interface
+│   │   └── asr/               # ASR engines (dummy, qwen, qwen_cpp, whisper) behind one interface
 │   ├── tests/
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/                  # static web UI
 ├── loadtest/                  # concurrent stream test, sizing calculator
+├── runtimes/qwen-asr-c/        # C runtime: Windows build script, shim, worker process
 ├── samples/                   # test audio + reference transcripts
 ├── scripts/                   # model download, audio conversion, offline transcription
 └── docs/                      # architecture, protocol, report
@@ -125,7 +128,7 @@ python -m http.server 5500
 
 Open http://localhost:5500, choose a WAV file from `samples/` and press **Start**.
 
-`ASR_ENGINE=dummy` in `.env` runs everything without the model. Set it to `qwen` to use Qwen3-ASR. The model takes about a minute to load, so wait for `ASR engine ready` in the backend log before pressing Start.
+`ASR_ENGINE=dummy` in `.env` runs everything without the model. Set it to `qwen` to use Qwen3-ASR in Python, `qwen_cpp` for the C runtime (build it first, see below) or `whisper` for the alternative model. The model takes about a minute to load, so wait for `ASR engine ready` in the backend log before pressing Start.
 
 ## ASR model and runtime
 
@@ -138,8 +141,35 @@ Open http://localhost:5500, choose a WAV file from `samples/` and press **Start*
 | Threads | `CPU_THREADS=4` | Measured: 4 threads is as fast as 6 with 35% less CPU. Text generation is step by step, so more threads help little |
 | Language | `en` → English, `zh` → Chinese, `id` → Indonesian, `auto` → detected by the model | Forcing the language skips detection and avoids mixed-language mistakes |
 | Concurrency | One shared model, one decode at a time (lock) | Loading a model per call would multiply RAM; parallel calls queue instead |
-
 | Token limit | 12 + 8 tokens per second of audio | A cut-off snippet can make the model repeat words; a tight limit stops that quickly |
+
+### C runtime (recommended)
+
+The same model in pure C ([antirez/qwen-asr](https://github.com/antirez/qwen-asr)) with OpenBLAS. It runs the original bf16 weights with AVX2 kernels, so there's no int8 accuracy loss. On this laptop: RTF 0.68 vs 1.24, half the word errors, ~2.5 GB RAM instead of ~1.3 GB (report section 9).
+
+Upstream supports only Linux/macOS. `runtimes/qwen-asr-c/` adds a small Windows `mmap` shim and `asr_worker.c`, a process that keeps the model loaded and transcribes PCM sent over stdin. The backend starts it and talks to it (`app/asr/cpp_engine.py`).
+
+Build it once. It needs [MSYS2](https://www.msys2.org/) with the MinGW gcc package (`pacman -S mingw-w64-x86_64-gcc`) and git:
+
+```powershell
+.\runtimes\qwen-asr-c\build.ps1
+```
+
+The script downloads the source at a fixed commit and the official OpenBLAS build, then compiles `runtimes\qwen-asr-c\bin\asr_worker.exe`. Then set `ASR_ENGINE=qwen_cpp` in `backend/.env`. It uses the same `MODEL_DIR` and `CPU_THREADS`.
+
+The command-line tool is built too, handy for a quick check:
+
+```powershell
+.\runtimes\qwen-asr-c\bin\qwen_asr.exe -d models\Qwen3-ASR-0.6B -i samples\en\en_01.wav -t 4
+```
+
+### Alternative model: Whisper
+
+```powershell
+pip install -r backend/requirements-whisper.txt
+```
+
+Set `ASR_ENGINE=whisper` and `WHISPER_MODEL=small` (default). The model downloads on first start. It's faster on whole files and needs ~0.4 GB RAM, but costs more CPU when streaming and makes more errors on Indonesian (report section 10).
 
 ## Streaming settings
 

@@ -24,14 +24,17 @@ def estimate(calls: int, args) -> dict:
     # so workers x threads should cover the cores we need.
     workers = math.ceil(vcpu / args.threads_per_worker)
     ram_gb = workers * args.rss_mb / 1024
+    # Weights loaded with mmap are shared by all workers on a server, so they
+    # count once per server, like the OS reserve.
+    per_server = args.reserved_ram_gb + args.shared_ram_gb
     by_cpu = math.ceil(vcpu / args.server_vcpu)
-    by_ram = math.ceil((ram_gb) / (args.server_ram_gb - args.reserved_ram_gb))
+    by_ram = math.ceil(ram_gb / (args.server_ram_gb - per_server))
     servers = max(by_cpu, by_ram, 1)
     return {
         "calls": calls,
         "vcpu": vcpu,
         "workers": workers,
-        "ram_gb": math.ceil(ram_gb + servers * args.reserved_ram_gb),
+        "ram_gb": math.ceil(ram_gb + servers * per_server),
         "servers": servers,
         "limit": "CPU" if by_cpu >= by_ram else "RAM",
     }
@@ -41,7 +44,9 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--cpu-per-audio", type=float, required=True,
                    help="measured CPU-seconds per audio-second for one call")
-    p.add_argument("--rss-mb", type=float, required=True, help="measured RAM of one model process")
+    p.add_argument("--rss-mb", type=float, required=True, help="private RAM of one model process")
+    p.add_argument("--shared-ram-gb", type=float, default=0,
+                   help="model memory shared by all workers on a server (mmap'd weights)")
     p.add_argument("--speech-ratio", type=float, default=1.0,
                    help="share of call time with speech; silence is skipped (1.0 = worst case)")
     p.add_argument("--headroom", type=float, default=0.3, help="spare capacity for peaks")
@@ -54,7 +59,7 @@ def main() -> None:
 
     print(f"**{args.label}**\n")
     print(f"Inputs: {args.cpu_per_audio} CPU-s per audio-s, {args.rss_mb:.0f} MB per model process, "
-          f"speech {args.speech_ratio:.0%} of call time, {args.headroom:.0%} headroom, "
+          f"{args.shared_ram_gb:g} GB shared per server, speech {args.speech_ratio:.0%} of call time, {args.headroom:.0%} headroom, "
           f"{args.threads_per_worker} threads per worker, servers with "
           f"{args.server_vcpu} vCPU / {args.server_ram_gb} GB RAM.\n")
     print("| Call legs | Estimated vCPU | Estimated RAM | Model workers | Estimated servers | Limited by |")

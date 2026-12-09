@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
@@ -36,21 +37,30 @@ def main() -> None:
     parser.add_argument("--repeat", type=int, default=2)
     args = parser.parse_args()
 
-    import torch
-
     os.environ.setdefault("ASR_ENGINE", "qwen")
-    engine = create_engine(Settings())
+    settings = Settings()
     path = Path(args.wav)
     info = read_wav(path.read_bytes())
     language = args.language or path.parent.name
-    proc = psutil.Process()
 
-    print(f"{path.name}: {info.duration:.1f}s of audio\n")
+    print(f"{settings.asr_engine}, {path.name}: {info.duration:.1f}s of audio\n")
     print("| Threads | Wall time | RTF | CPU-s per audio-s | Speed-up vs 1 thread |")
     print("|---|---|---|---|---|")
     base = None
+    engine = None
     for n in args.threads:
-        torch.set_num_threads(n)
+        if settings.asr_engine in ("qwen_cpp", "whisper"):
+            # these pick their thread count at start, so load one per run
+            if engine:
+                engine.close()
+            engine = create_engine(replace(settings, cpu_threads=n))
+            worker = getattr(engine, "_proc", None)
+            proc = psutil.Process(worker.pid if worker else None)
+        else:
+            import torch
+            engine = engine or create_engine(settings)
+            proc = psutil.Process()
+            torch.set_num_threads(n)
         engine.transcribe(info.pcm[:32000], language)  # settle the new thread pool
 
         walls, cpus = [], []
@@ -65,6 +75,7 @@ def main() -> None:
         base = base or wall
         print(f"| {n} | {wall:.1f} s | {wall / info.duration:.2f} | {cpu / info.duration:.2f} | {base / wall:.1f}x |",
               flush=True)
+    engine.close()
 
 
 if __name__ == "__main__":

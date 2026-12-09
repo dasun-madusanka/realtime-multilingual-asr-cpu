@@ -29,6 +29,10 @@ The load test showed CPU flat at ~49% while final latency grew with every added 
 single model behind one lock: calls queue for one decoder. Thread scaling showed that giving that one
 decoder more threads barely helps (6 threads = 1.5x speed for 4x the CPU). See [report.md](report.md).
 
+The engine behind the lock can be the Python model (`qwen`), the C runtime in a worker process
+(`qwen_cpp`, ~1.8x less CPU) or Whisper (`whisper`). The C runtime moves the bottleneck but doesn't remove
+it: one worker still decodes one segment at a time.
+
 ## Scaling idea
 
 ```mermaid

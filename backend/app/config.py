@@ -36,12 +36,14 @@ class Settings:
     port: int = env_int("PORT", 8000)
     allowed_origins: list[str] = env_list("ALLOWED_ORIGINS", "http://localhost:5500")
 
-    asr_engine: str = env("ASR_ENGINE", "dummy")
+    asr_engine: str = env("ASR_ENGINE", "dummy")  # dummy | qwen | qwen_cpp | whisper
     model_id: str = env("MODEL_ID", "Qwen/Qwen3-ASR-0.6B")
     model_dir: str = env_path("MODEL_DIR", "models/Qwen3-ASR-0.6B")
     cpu_threads: int = env_int("CPU_THREADS", 4)
     max_new_tokens: int = env_int("MAX_NEW_TOKENS", 256)
     precision: str = env("PRECISION", "int8")  # int8 | float32 | bfloat16
+    cpp_worker: str = env_path("CPP_WORKER", "runtimes/qwen-asr-c/bin/asr_worker.exe")
+    whisper_model: str = env("WHISPER_MODEL", "small")
 
     # Streaming
     partial_interval_ms: int = env_int("PARTIAL_INTERVAL_MS", 1000)
