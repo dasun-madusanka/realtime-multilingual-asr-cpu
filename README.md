@@ -4,7 +4,7 @@ A small web app that streams a WAV file to a backend in real time, like one live
 
 > Status: complete prototype. Qwen3-ASR runs on CPU with live partial results, in Python or in a C runtime (faster and more accurate), with Whisper as a measured alternative. All results are in [docs/report.md](docs/report.md).
 
-**Demo video:** _link will be added here_
+**Demo video:** [Google Drive](https://drive.google.com/drive/folders/1PEqtQyuSv45tG588szDLgy1LmkHrzCsx?usp=sharing)
 
 ## Key results (measured on a Ryzen 5 5500U laptop, 6 cores, 8 GB RAM)
 
